@@ -21,6 +21,9 @@ WX={'last_scan_at':'2026-11-07T20:29:00+00:00','counties':{'huron':{'issued_at':
 class Tests(unittest.TestCase):
     def test_aliases(self):
         for cmd,target in [('planes','adsb'),('boats','ais'),('spacewx','aurora')]:self.assertEqual(parse_command('!'+cmd)[0],target)
+        self.assertEqual(parse_command('!r 2', 'bang'), ('repeat', ['2']))
+        self.assertEqual(Engine(Config()).execute('help', ['r']),
+                         Engine(Config()).execute('help', ['repeat']))
         self.assertIsNone(parse_command('I wonder what wx is'))
         self.assertIsNone(parse_command('pingpong'))
         self.assertEqual(parse_command('infobot: wx huron'),('wx',['huron']))
