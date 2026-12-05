@@ -5,6 +5,10 @@ import logging
 import time
 
 
+CHANNEL_REPEAT_TIMEOUT = 3
+REPEAT_HEARD = object()
+
+
 def good(event, expected):
     return event is not None and event.type == expected
 
@@ -36,6 +40,8 @@ class Transmitter:
         self.last_tx = 0
         self.timestamps = {}
         self.pending_receipts = {}
+        self.pending_channel_repeats = {}
+        self.last_channel_timestamp = 0
 
     def receipt_expectations(self):
         return [dict(peer=item['peer'],timestamp=item['timestamp'],attempt=item['attempt'],
@@ -92,39 +98,84 @@ class Transmitter:
                          fields.get('route_type'),fields.get('path_len'),fields.get('path_hash_size'),
                          fields.get('path'),len(payload),self.receipt_expectations())
 
-    async def transmit(self, action, channel=False):
+    def receive_channel_repeat(self, slot, fields):
+        # A locally originated channel flood starts with no hops.
+        if fields.get('payload_type') != 5 or fields.get('route_type') not in (0, 1):
+            return
+        if not fields.get('path_len'):
+            return
+        key = (slot, fields.get('sender_timestamp'), fields.get('message'))
+        repeat = self.pending_channel_repeats.get(key)
+        if repeat is not None:
+            repeat.set()
+
+    async def transmit(self, action, channel=False, repeat=None):
         # Sleep outside the lock: a channel's cooldown never blocks a ready DM.
         while True:
             async with self.lock:
+                if repeat is not None and repeat.is_set():
+                    return REPEAT_HEARD
                 wait = self.config.gap - (time.monotonic()-self.last_tx) if channel else 0
                 if wait <= 0:
                     result = await action()
-                    if channel: self.last_tx = time.monotonic()
+                    if channel and result is not REPEAT_HEARD:
+                        self.last_tx = time.monotonic()
                     return result
-            await asyncio.sleep(wait)
+            if repeat is None:
+                await asyncio.sleep(wait)
+            else:
+                try:
+                    await asyncio.wait_for(repeat.wait(), wait)
+                except asyncio.TimeoutError:
+                    pass
 
     async def channel(self, slot, text, region=None):
         from meshcore import EventType
 
-        async def send():
+        repeat = asyncio.Event()
+        timestamp = max(int(time.time()), self.last_channel_timestamp + 1)
+        self.last_channel_timestamp = timestamp
+        # The companion prepends its node name before encrypting group text.
+        key = (slot, timestamp, f"{self.mc.self_info['name']}: {text}")
+
+        async def send(retry=False):
             commands = self.mc.commands
             try:
                 scope = await commands.force_unscoped() if region is None else await commands.set_flood_scope(region)
                 if not good(scope,EventType.OK):
                     raise ConnectionError('Radio did not accept channel reply scope')
-                return await commands.send_chan_msg(slot,text)
+                if retry and repeat.is_set():
+                    return REPEAT_HEARD
+                self.pending_channel_repeats[key] = repeat
+                return await commands.send_chan_msg(slot,text,timestamp=timestamp)
             finally:
                 # Restore the companion default before an advert or DM can send.
                 if not good(await commands.set_flood_scope(None),EventType.OK):
                     raise ConnectionError('Radio did not restore default flood scope')
 
-        async with self.channel_turn:
-            result = await self.transmit(send, channel=True)
-        if not good(result,EventType.OK):
-            logging.warning('TX channel #%s rejected by radio: %r',slot,text)
-            raise ConnectionError('Radio did not accept channel reply; not retrying')
-        logging.info('TX accepted by radio on channel #%s (delivery unconfirmed): %r',slot,text)
-        return True
+        def require_acceptance(result):
+            if not good(result,EventType.OK):
+                logging.warning('TX channel #%s rejected by radio: %r',slot,text)
+                raise ConnectionError('Radio did not accept channel reply')
+            logging.info('TX accepted by radio on channel #%s (delivery unconfirmed): %r',slot,text)
+
+        try:
+            async with self.channel_turn:
+                result = await self.transmit(send, channel=True)
+            require_acceptance(result)
+            try:
+                await asyncio.wait_for(repeat.wait(), CHANNEL_REPEAT_TIMEOUT)
+            except asyncio.TimeoutError:
+                async with self.channel_turn:
+                    result = await self.transmit(lambda: send(retry=True), channel=True, repeat=repeat)
+                if result is not REPEAT_HEARD:
+                    require_acceptance(result)
+                    logging.info('TX channel #%s retried after no repeat: %r',slot,text)
+                    return True
+            logging.info('TX channel #%s repeat heard: %r',slot,text)
+            return True
+        finally:
+            self.pending_channel_repeats.pop(key, None)
 
     async def advert(self):
         from meshcore import EventType

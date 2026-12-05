@@ -1,8 +1,10 @@
 import asyncio
 import time
+from tempfile import TemporaryDirectory
+from bot import Runner
 import unittest
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 from core import Config
 from delivery import Transmitter, SerializedCommands
 from meshcore.events import Event, EventDispatcher, EventType
@@ -17,6 +19,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(dispatcher.stop)
         commands=SimpleNamespace(reset_path=AsyncMock(return_value=Event(EventType.OK,{})))
         mc=SimpleNamespace(commands=commands,subscribe=dispatcher.subscribe,
+                           self_info={'name':'infobot'},
                            ensure_contacts=AsyncMock())
         return mc,dispatcher,Transmitter(mc,config or Config(dm_ack_timeout=.01))
 
@@ -68,6 +71,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(mc.commands.send_msg.await_count,2)
         mc.commands.reset_path.assert_not_awaited()
 
+    @patch('delivery.CHANNEL_REPEAT_TIMEOUT', .005)
     async def test_waiting_for_dm_does_not_block_other_destinations(self):
         mc,d,tx=await self.radio(Config(dm_ack_timeout=1,gap=.01))
         waiting=asyncio.Event()
@@ -85,6 +89,7 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         await self.ack(d,b'abcd'.hex())
         self.assertTrue(await task)
 
+    @patch('delivery.CHANNEL_REPEAT_TIMEOUT', .005)
     async def test_channel_gap_does_not_hold_transmitter_lock(self):
         mc,d,tx=await self.radio(Config(dm_ack_timeout=.1,gap=.15))
         mc.commands.send_chan_msg=AsyncMock(return_value=Event(EventType.OK,{}))
@@ -94,7 +99,13 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
             await self.ack(d,b'abcd'.hex())
             return Event(EventType.MSG_SENT,{'expected_ack':b'abcd','suggested_timeout':1})
         mc.commands.send_msg=send
+        async def hear_first(slot, text, timestamp):
+            tx.receive_channel_repeat(slot, dict(payload_type=5, route_type=0, path_len=1,
+                                                sender_timestamp=timestamp, message=f'infobot: {text}'))
+            return Event(EventType.OK,{})
+        mc.commands.send_chan_msg.side_effect = hear_first
         await tx.channel(1,'first','thumb')
+        mc.commands.send_chan_msg.side_effect = None
         self.assertEqual([call.args for call in mc.commands.set_flood_scope.await_args_list],
                          [('thumb',), (None,)])
         mc.commands.force_unscoped.assert_not_awaited()
@@ -102,7 +113,64 @@ class DeliveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await asyncio.wait_for(tx.dm(KEY,'private'),.1))
         self.assertFalse(second.done())
         await second
-        mc.commands.force_unscoped.assert_awaited_once_with()
+        self.assertEqual(mc.commands.force_unscoped.await_count, 2)
+
+    @patch('delivery.CHANNEL_REPEAT_TIMEOUT', .005)
+    async def test_unrelated_rx_logs_do_not_prevent_retry_and_pages_wait(self):
+        mc, _, tx = await self.radio(Config(gap=0))
+        directory = self.enterContext(TemporaryDirectory())
+        tx.config.state = directory + '/state.json'
+        runner = Runner(tx.config)
+        runner.channel_names = {'test': 1, 'other': 2}
+        ok = Event(EventType.OK, {})
+        mc.commands.set_flood_scope = AsyncMock(return_value=ok)
+        sends = []
+
+        async def send(slot, text, timestamp):
+            sends.append((slot, text, timestamp))
+            fields = dict(payload_type=5, route_type=0, path_len=1, chan_name='test',
+                          sender_timestamp=timestamp, message=f'infobot: {text}')
+            if text == 'page one':
+                for change in (dict(path_len=0), dict(chan_name='other'), dict(route_type=2),
+                               dict(sender_timestamp=timestamp-1), dict(message='other: page one')):
+                    runner.receive_rx_log(Event(EventType.RX_LOG_DATA, fields | change), tx)
+            else:
+                runner.receive_rx_log(Event(EventType.RX_LOG_DATA, fields), tx)
+            return ok
+
+        mc.commands.send_chan_msg = send
+        await tx.channel(1, 'page one', 'thumb')
+        await tx.channel(1, 'page two', 'thumb')
+        self.assertEqual([text for _, text, _ in sends], ['page one', 'page one', 'page two'])
+        self.assertEqual(sends[0], sends[1])
+        self.assertNotEqual(sends[1][2], sends[2][2])
+        self.assertEqual([call.args for call in mc.commands.set_flood_scope.await_args_list],
+                         [('thumb',), (None,)] * 3)
+        self.assertFalse(tx.pending_channel_repeats)
+
+    @patch('delivery.CHANNEL_REPEAT_TIMEOUT', .005)
+    async def test_repeat_during_tx_gap_cancels_retry(self):
+        mc, _, tx = await self.radio(Config(gap=10))
+        ok = Event(EventType.OK, {})
+        mc.commands.force_unscoped = AsyncMock(return_value=ok)
+        mc.commands.set_flood_scope = AsyncMock(return_value=ok)
+        mc.commands.send_chan_msg = AsyncMock(return_value=ok)
+        pacing_retry = asyncio.Event()
+        transmit = tx.transmit
+
+        async def observe_retry(action, **kwargs):
+            if kwargs.get('repeat') is not None:
+                pacing_retry.set()
+            return await transmit(action, **kwargs)
+
+        tx.transmit = observe_retry
+        task = asyncio.create_task(tx.channel(1, 'page'))
+        await asyncio.wait_for(pacing_retry.wait(), 1)
+        timestamp = mc.commands.send_chan_msg.await_args.kwargs['timestamp']
+        tx.receive_channel_repeat(1, dict(payload_type=5, route_type=1, path_len=1,
+                                         sender_timestamp=timestamp, message='infobot: page'))
+        self.assertTrue(await asyncio.wait_for(task, 1))
+        mc.commands.send_chan_msg.assert_awaited_once()
 
     async def test_previous_message_receipt_cannot_ack_next_message(self):
         mc,d,tx=await self.radio(Config(dm_ack_timeout=.001,dm_retries=0))
