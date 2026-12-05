@@ -7,3 +7,4 @@
 !dtx_counties.json
 !delivery.py
 !command_worker.py
+!scan_events.py

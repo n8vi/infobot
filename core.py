@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlencode, urlsplit
 from zoneinfo import ZoneInfo
 from internet_features import SatellitePasses, fetch_one_packet, internet_status, web_answer, _PinnedHTTP, _PinnedHTTPS
+from scan_events import SCAN_HELP, scan_reply
 import ssl
 
 VERSION = '0.6.0'
@@ -26,10 +27,10 @@ DTX_COUNTIES = {slug: (entry['name'], *entry['center']) for slug, entry in COUNT
 CIRCLED_HOP_NUMBERS = '❶❷❸❹❺❻❼❽❾❿⓫⓬⓭⓮⓯⓰⓱⓲⓳⓴㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿'
 ALIASES = {'planes': 'adsb', 'boats': 'ais', 'spacewx': 'aurora', 'decode': 'path', 'route': 'path', 'p': 'path',
            'region': 'hashsize'}
-COMMANDS = {'help', 'about', 'ping', 'path', 'wx', 'aurora', 'adsb', 'ais', 'status', 'more', 'repeat', 'hashsize', 'internet', 'get', 'sat', 'clock'}
+COMMANDS = {'help', 'about', 'ping', 'path', 'wx', 'aurora', 'adsb', 'ais', 'status', 'more', 'repeat', 'hashsize', 'internet', 'get', 'sat', 'clock', 'scan'}
 HELP = ('Commands: ping [host]; path [hex]; wx [county/ZIP]; aurora/spacewx; '
         'adsb/planes; ais/boats; hashsize/region; internet; get <URL>; sat [ID|name[,name...]]; '
-        'bot, <question>; status; clock; more; repeat <page>; about. Prefix ! optional. help <command> for details.')
+        'scan; bot, <question>; status; clock; more; repeat <page>; about. Prefix ! optional. help <command> for details.')
 HELP_DETAIL = {
  'wx': 'wx <Michigan county> or wx <5-digit US ZIP> finds local GOES forecasts. Bare wx uses your estimated location in the Detroit/Pontiac area or within 50 mi.',
  'path': 'path: repeaters on this message route. path aabb,ccdd: decode supplied hashes. Bare hex defaults to 2-byte hops. Unknown/colliding hashes are marked.',
@@ -45,6 +46,7 @@ HELP_DETAIL = {
  'internet': 'internet: test outbound DNS reachability by querying several DNS root servers directly.',
  'bot': 'bot, <question>: search the public web and return a short answer. The query goes to public search engines.',
  'get': 'get <http(s) URL>: fetch public text and return it unchanged only if it fits in one MeshCore packet.',
+ 'scan': SCAN_HELP,
  'sat': 'sat: amateur satellites up or rising within an hour for hop 1; DMs use the learned sender-side route; direct/pathless channel requests use Pinnebog. sat <NORAD ID|name[,name...]>: next pass.',
 }
 
@@ -1013,7 +1015,7 @@ class Engine:
     def execute(self,cmd,args,payload=None,contacts=None,now=None):
         now=now or time.time();payload=payload or {};contacts=contacts or {}
         c=self.config
-        if cmd=='about':return f'Infobot v{VERSION}\nThe homebrew bot at tarratt.net HQ.\nNetwork commands: internet, get, sat refresh, ping <target>, bot, <question>.'
+        if cmd=='about':return f'Infobot v{VERSION}\nThe homebrew bot at tarratt.net HQ.\nNetwork commands: internet, get, scan, sat refresh, ping <target>, bot, <question>.'
         if cmd=='clock':
             if args:return 'Use clock with no arguments.'
             utc = datetime.fromtimestamp(now, timezone.utc)
@@ -1036,6 +1038,7 @@ class Engine:
                 pages = pages[:c.parts]
                 pages[-1] = pages[-1].encode()[:c.byte_limit - 28].decode('utf-8', 'ignore').rstrip() + '…'
             return '\n'.join(pages)
+        if cmd=='scan':return scan_reply(args,LOCAL,c.command_timeout)
         if cmd=='sat':
             location,error=request_location(payload,contacts,now=now)
             return error or self.satellites.report(args,now,location)

@@ -159,10 +159,16 @@ A companion send error triggers reconnect rather than blind retries.
 | `internet` | DNS reachability probes to root servers |
 | `bot, <question>` | Search the public web and return a short answer |
 | `get <HTTP(S) URL>` | Public fetched text, only if it fits one packet |
+| `scan [today\|day YYYY-MM-DD\|search words]` | Latest radio events or a date/keyword lookup on scan.tarratt.net |
+| `scan event ID`, `scan transcript ID` | Event summary or transcript excerpts, with a link to the event |
 | `status` | Uptime, GOES index health and conversation's source-request status |
 | `clock` | Current Eastern and UTC time and your apparent clock offset |
 | `more` | Next saved reply batch; on failed DM delivery resumes the failed packet |
 | `repeat N` | Resend packet N of the **latest batch**, without advancing `more` |
+
+Scan lists default to five events. Append `limit=N` for up to ten, or use
+`scan search structure fire day=2026-12-03 limit=3` to search one day.
+Event times are displayed in Eastern time. `scan today` uses the site’s Today filter.
 
 Replies default to 130 UTF-8 bytes, at most three packets per command.
 Numbering restarts within each batch; `repeat` behavior is unchanged.
@@ -308,9 +314,10 @@ a path update nor an encrypted path packet is accepted as confirmation.
 Normal GOES/AIS/ADS-B sources allow LAN/loopback and local AMPRNet
 `44.31.120.0/24` only. Validated DNS addresses are pinned for HTTP connections;
 redirects and environment proxies are disabled, with a 5MB response cap.
-`internet`, `get`, satellite element refresh, targeted `ping`, and `bot, <question>` intentionally
+`internet`, `get`, `scan`, satellite element refresh, targeted `ping`, and `bot, <question>` intentionally
 use the network. `get` pins validated public addresses and rejects private/local
-AMPRNet destinations. `ping` may reach any routable target, including LAN.
+AMPRNet destinations. `scan` fetches the fixed scan.tarratt.net site and
+submits its content-warning form when presented. `ping` may reach any routable target, including LAN.
 
 Containers run without root, with read-only filesystems. Docker builds set
 application files readable explicitly, independent of checkout permissions. The bot receives
