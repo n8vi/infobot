@@ -154,6 +154,45 @@ class Runner:
                 if slot is not None:
                     transmitter.receive_channel_repeat(slot, fields)
 
+    def attach_dm_path(self,payload,local_key):
+        """Correlate encrypted TXT_MSG logs without copying ciphertext into requests."""
+        count=payload.get('path_len')
+        mode=payload.get('path_hash_mode')
+        sender=payload['_dm_sender']
+        payload.pop('path',None)
+        matches=[]
+        if count==255:
+            reason='direct route'
+        elif count==0:
+            reason='zero-hop flood'
+        elif not isinstance(count,int) or not 1<=count<=63 or mode not in (0,1,2):
+            reason='missing or invalid hop metadata'
+        elif not isinstance(local_key,str) or not re.fullmatch('[a-fA-F0-9]{64}',local_key):
+            reason='missing local key'
+        else:
+            prefix=bytes.fromhex(local_key[:2]+sender[:2])
+            now=time.monotonic()
+            for received,log in reversed(self.rx_logs):
+                if now-received>10: break
+                if log.get('payload_type')!=2 or log.get('route_type') not in (0,1): continue
+                if log.get('path_len')!=count or log.get('path_hash_size')!=mode+1: continue
+                if payload.get('SNR') is not None and log.get('snr')!=payload['SNR']: continue
+                if payload.get('pkt_hash') is not None and log.get('pkt_hash')!=payload['pkt_hash']: continue
+                data=log.get('pkt_payload')
+                path=log.get('path')
+                if not isinstance(data,bytes) or len(data)<20 or not data.startswith(prefix): continue
+                if not isinstance(path,str) or len(path)!=2*count*(mode+1) or not re.fullmatch('[0-9a-fA-F]+',path): continue
+                matches.append(log)
+            if len(matches)==1 and not matches[0].get('_dm_used'):
+                payload['path']=matches[0]['path'].lower()
+                reason='matched'
+            else:
+                reason='ambiguous or previously used' if matches else 'no recent match'
+            for log in matches:
+                log['_dm_used']=True
+        logging.info('DM path RX sender=%s hops=%r mode=%r path=%r result=%s',
+                     sender,count,mode,payload.get('path'),reason)
+
     def attach_rx_metadata(self,payload):
         now=time.monotonic()
         for received_at,log in reversed(self.rx_logs):
@@ -259,6 +298,12 @@ class Runner:
                         self.worker_health[conversation]={'state':'executing','since':time.monotonic()}
                         try:
                             contacts=contact_snapshot(mc)
+                            if conversation[0]=='dm' and cmd=='path' and not args:
+                                try:
+                                    contacts=await self.current_dm_contacts(mc,conversation[1])
+                                except ContactRefreshError as error:
+                                    logging.warning('DM path TX refresh failed: %s',error)
+                                    payload['_tx_unavailable']=True
                             if conversation[0]=='dm' and (cmd=='sat' or cmd in ('wx','adsb','ais') and not args):
                                 contacts=await self.current_dm_contacts(mc,conversation[1])
                             text=await self.execute(engine,cmd,args,payload,contacts)
@@ -410,9 +455,9 @@ class Runner:
                     sender=key
                     cmd,args=parsed
                     conversation=('dm',key)
-                    # A private RX event has no captured hop hashes. Resolve
-                    # its location separately using this sender's learned route.
                     payload['_dm_sender']=key
+                    if cmd=='path' and not args:
+                        self.attach_dm_path(payload,(getattr(mc,'self_info',None) or {}).get('public_key'))
                 scoped=json.dumps([*conversation,sender],separators=(',',':'))
                 payload['_conversation']=json.dumps(conversation)
                 if conversation not in conversations:

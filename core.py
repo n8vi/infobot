@@ -758,8 +758,43 @@ def ping_host(args):
     return summary + '.'
 
 
+def _dm_path_reply(payload, contacts, now):
+    def describe(label,count,mode,raw):
+        if count==0 and raw in ('',None):
+            return f'{label} (0 hops)'
+        if not isinstance(count,int) or not 1<=count<=63:
+            return f'{label}: unknown'
+        title=f"{label} ({count} hop{'s' if count!=1 else ''})"
+        if (mode not in (0,1,2) or not isinstance(raw,str) or
+                len(raw)!=2*count*(mode+1) or not re.fullmatch('[0-9a-fA-F]+',raw)):
+            return title+' hashes unavailable'
+        fields={'path':raw,'path_len':count,'path_hash_mode':mode}
+        return title+'\n'+path_reply([],fields,contacts,now)
+
+    count=payload.get('path_len')
+    if count==255:
+        rx='RX: direct routed'
+    elif count is None:
+        rx='RX: unknown'
+    else:
+        rx=describe('RX flood',count,payload.get('path_hash_mode'),payload.get('path'))
+    sender=payload['_dm_sender'].lower()
+    record=next((c for k,c in contacts.items() if isinstance(k,str) and k.lower()==sender
+                 and isinstance(c,dict)),{})
+    hops=record.get('out_path_len')
+    if payload.get('_tx_unavailable'):
+        tx='TX: route lookup unavailable'
+    elif hops in (-1,255):
+        tx='TX: unknown (flood fallback)'
+    else:
+        tx=describe('TX learned',hops,record.get('out_path_hash_mode'),record.get('out_path'))
+    return rx+'\n'+tx
+
+
 def path_reply(args, payload, contacts, now=None):
     now = time.time() if now is None else now
+    if not args and payload.get('_dm_sender'):
+        return _dm_path_reply(payload,contacts,now)
     if args:
         joined = ' '.join(args).lower()
         tokens = re.split(r'[\s,>:-]+', joined)
