@@ -149,6 +149,10 @@ class Runner:
         if transmitter is not None:
             transmitter.log_rx_packet(fields)
             transmitter.receive_raw_ack(fields)
+            if fields.get('chan_name') is not None:
+                slot = self.channel_names.get(fields['chan_name'])
+                if slot is not None:
+                    transmitter.receive_channel_repeat(slot, fields)
 
     def attach_rx_metadata(self,payload):
         now=time.monotonic()

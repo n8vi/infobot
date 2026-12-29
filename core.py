@@ -26,11 +26,11 @@ with open(os.path.join(os.path.dirname(__file__), 'dtx_counties.json'), encoding
 DTX_COUNTIES = {slug: (entry['name'], *entry['center']) for slug, entry in COUNTY_DATA.items()}
 CIRCLED_HOP_NUMBERS = '❶❷❸❹❺❻❼❽❾❿⓫⓬⓭⓮⓯⓰⓱⓲⓳⓴㉑㉒㉓㉔㉕㉖㉗㉘㉙㉚㉛㉜㉝㉞㉟㊱㊲㊳㊴㊵㊶㊷㊸㊹㊺㊻㊼㊽㊾㊿'
 ALIASES = {'planes': 'adsb', 'boats': 'ais', 'spacewx': 'aurora', 'decode': 'path', 'route': 'path', 'p': 'path',
-           'region': 'hashsize'}
+           'region': 'hashsize', 'r': 'repeat'}
 COMMANDS = {'help', 'about', 'ping', 'path', 'wx', 'aurora', 'adsb', 'ais', 'status', 'more', 'repeat', 'hashsize', 'internet', 'get', 'sat', 'clock', 'scan'}
 HELP = ('Commands: ping [host]; path [hex]; wx [county/ZIP]; aurora/spacewx; '
         'adsb/planes; ais/boats; hashsize/region; internet; get <URL>; sat [ID|name[,name...]]; '
-        'scan; bot, <question>; status; clock; more; repeat <page>; about. Prefix ! optional. help <command> for details.')
+        'scan; bot, <question>; status; clock; more; repeat/r <page>; about. Prefix ! optional. help <command> for details.')
 HELP_DETAIL = {
  'wx': 'wx <Michigan county> or wx <5-digit US ZIP> finds local GOES forecasts. Bare wx uses your estimated location in the Detroit/Pontiac area or within 50 mi.',
  'path': 'path: repeaters on this message route. path aabb,ccdd: decode supplied hashes. Bare hex defaults to 2-byte hops. Unknown/colliding hashes are marked.',
@@ -42,7 +42,7 @@ HELP_DETAIL = {
  'clock': 'clock: current Eastern and UTC time and your apparent clock offset.',
  'about': 'about: version and operating notes for infobot.',
  'more': 'more: next page of your last long reply. Expires after 10 min. Channel names are not authenticated identities.',
- 'repeat': 'repeat <page>: resend a page from the last reply without advancing the more cursor.',
+ 'repeat': 'repeat <page> (alias r): resend a page from the last reply without advancing the more cursor.',
  'internet': 'internet: test outbound DNS reachability by querying several DNS root servers directly.',
  'bot': 'bot, <question>: search the public web and return a short answer. The query goes to public search engines.',
  'get': 'get <http(s) URL>: fetch public text and return it unchanged only if it fits in one MeshCore packet.',

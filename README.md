@@ -110,6 +110,11 @@ companion's default scope. Private receive events do not provide enough
 information to match an incoming DM to its raw packet and region.
 
 `TX_GAP` (default six seconds) is the minimum gap between **channel** transmissions.
+For each channel packet, InfoBot waits up to three seconds for a matching
+repeater transmission. If it hears none, it retries once, subject to `TX_GAP`.
+A repeat heard while the retry is waiting for the gap cancels the retry. Each
+page waits for the preceding page’s repeat or retry before it can send.
+
 DMs are exempt from that artificial gap: the next DM packet is eligible as
 soon as the destination acknowledges the previous one. All companion command/
 response pairs are serialized, including background message fetching.
@@ -164,7 +169,7 @@ A companion send error triggers reconnect rather than blind retries.
 | `status` | Uptime, GOES index health and conversation's source-request status |
 | `clock` | Current Eastern and UTC time and your apparent clock offset |
 | `more` | Next saved reply batch; on failed DM delivery resumes the failed packet |
-| `repeat N` | Resend packet N of the **latest batch**, without advancing `more` |
+| `repeat N` / `r N` | Resend packet N of the **latest batch**, without advancing `more` |
 
 Scan lists default to five events. Append `limit=N` for up to ten, or use
 `scan search structure fire day=2026-12-03 limit=3` to search one day.

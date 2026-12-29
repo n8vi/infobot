@@ -79,8 +79,11 @@ class RadioTest(unittest.IsolatedAsyncioTestCase):
                         adverts.append(body)
                         await frame(b'\0')
                     elif cmd==3:
-                        sent.append((body[2],body[7:].decode()))
+                        slot, text = body[2], body[7:].decode()
+                        sent.append((slot, text))
                         await frame(b'\0')
+                        timestamp = int.from_bytes(body[3:7], 'little')
+                        await frame(channel_rx_log(EXPECTED_KEY, f'infobot: {text}', timestamp))
                         if len(sent)==3:completed.set()
                     elif cmd==20:await frame(b'\x0c'+(4000).to_bytes(2,'little'))
                     else:await frame(b'\0')
