@@ -37,6 +37,7 @@ services:
       STATE_DB: /state/infobot.sqlite3
     volumes:
       - state:/state
+      - ./cyclades-config:/app/cyclades-config:ro
       - type: bind
         source: /usr/share/zoneinfo
         target: /usr/share/zoneinfo

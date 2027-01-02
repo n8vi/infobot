@@ -366,3 +366,49 @@ docker compose up -d --no-build --pull never --no-deps infobot infobot-goes
 Stop infobot before restoring another bot to the companion. Retain the state
 volume. Physical-radio timing, RF route recovery, live feeds, and the host's
 SatDump archive still require deployment validation.
+
+## Optional Cyclades TS2000 control
+
+Only the configured companion can use these commands in a direct message.
+Bare `status` still reports bot health. Leave the file absent to disable power
+control. Telnet sends the root password in cleartext. Use only on a trusted LAN.
+
+From the checkout on the Docker host, run the following once.
+
+```sh
+cd ~/infobot
+install -m 600 cyclades-config/cyclades.conf.example cyclades-config/cyclades.conf
+nano cyclades-config/cyclades.conf
+```
+
+Replace only `REPLACE_WITH_YOUR_PASSWORD` with the actual password, without
+quotes. Use printable ASCII without leading or trailing whitespace. Save with
+Ctrl+O, Enter, then Ctrl+X. The example already contains the companion public
+key and 10.0.0.48 port 23. The two PM10s are fixed to serial ports 47 and 48,
+outlets 1–10. Keep the real file private. Git ignores it and Compose mounts
+the directory read-only. The container runs as UID 1000. On standard Linux
+Docker, if your user ID differs, give that UID ownership after editing.
+
+```sh
+if [ "$(id -u)" != 1000 ]; then sudo chown 1000:1000 cyclades-config/cyclades.conf; fi
+docker compose up -d --build infobot
+docker compose logs --tail=50 infobot
+```
+
+Restart with `docker compose restart infobot` after configuration changes.
+An invalid or unreadable file disables control and produces a startup warning.
+
+First DM `status 47` and `status 48` to check the wiring. Try `status 48 4`
+or `status starlink` for one outlet. Named requests read both tables each time,
+ignore case and require one unique match. Use numeric addressing for names
+outside letters, digits, spaces, dots, underscores and hyphens.
+
+**Power cycles execute immediately.** Send `cycle 48 4` or `cycle starlink`
+only when ready to interrupt power. The reply contains the controller output.
+The normal DM cooldown, duplicate filtering and pagination apply. Cycles
+require a sender timestamp no more than 60 seconds old or 10 seconds ahead,
+including time in the queue. If delivery fails or the outcome is uncertain,
+check status before sending another cycle. Reply retries never rerun a command.
+If the password prompt times out, the bot reconnects once before sending the
+password. Each session uses the configured timeout, with a 40-second total cap.
+The bot never retries after sending the password.

@@ -8,3 +8,4 @@
 !delivery.py
 !command_worker.py
 !scan_events.py
+!cyclades.py
