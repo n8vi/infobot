@@ -90,6 +90,10 @@ class Controller:
                             reader, writer = await asyncio.open_connection(self.host, self.port)
                             stage = "login prompt"
                             await exchange(None, re.compile(rb'(?i)login: *\Z'))
+                            # Older getty implementations may flush pending input
+                            # while switching terminal modes after printing login:.
+                            stage = "login settling delay"
+                            await asyncio.sleep(min(1.0 if attempt else 0.35, self.timeout / 5))
                             stage = "password prompt"
                             await exchange(self.username, PASSWORD)
                         deadline.reschedule(end)
@@ -143,7 +147,14 @@ async def read_prompt(reader, writer, prompt):
     """Accept server echo and suppress-go-ahead. Decline other options."""
     data = bytearray()
     while len(data) < 16384:
-        byte = await reader.readexactly(1)
+        try:
+            byte = await reader.readexactly(1)
+        except asyncio.CancelledError:
+            if prompt is PASSWORD:
+                # Only report protocol observations, never terminal contents.
+                logging.warning('TS2000 waiting for password prompt: bytes=%d username_echo=%s login_repeated=%s',
+                                len(data), b'root' in data, b'login:' in data.lower())
+            raise
         if byte == b'\xff':
             op = (await reader.readexactly(1))[0]
             if op in (251, 252, 253, 254):

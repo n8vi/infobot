@@ -16,6 +16,7 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
         self.names = {(47, 8): 'Starlink', (48, 4): 'GOES'}
         self.commands = []
         self.connections = self.stalls = 0
+        self.flush_early = False
         self.stall = self.reject = False
         self.drop = self.partial = False
         self.server = await asyncio.start_server(self.session, '127.0.0.1', 0)
@@ -29,6 +30,14 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
     async def session(self, reader, writer):
         try:
             writer.write(b'\xff\xfb\x01\xff\xfb\x03\xff\xfd\x18Louis login: ')
+            if self.flush_early:
+                try:
+                    await asyncio.wait_for(reader.readline(), timeout=0.15)
+                except TimeoutError:
+                    pass
+                else:
+                    await reader.read()
+                    return
             if await reader.readline() != b'\xff\xfd\x01\xff\xfd\x03\xff\xfc\x18root\r\n':
                 return
             self.connections += 1
@@ -87,6 +96,11 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('No cycle', await self.request('cycle goes'))
         self.assertFalse(any('cycle' in cmd for cmd in self.commands))
 
+    async def test_login_input_flush(self):
+        self.flush_early = True
+        self.assertIn('GOES ON', await self.request('status goes'))
+        self.assertEqual(self.connections, 1)
+
     async def test_password_prompt_reconnect(self):
         from dataclasses import replace
         self.pm = replace(self.pm, timeout=0.3)
@@ -99,7 +113,10 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
         from dataclasses import replace
         self.pm = replace(self.pm, timeout=0.2)
         self.stalls = 3
-        self.assertIn('timeout at password prompt', await self.request('cycle 48 4'))
+        with self.assertLogs(level='WARNING') as logs:
+            self.assertIn('timeout at password prompt', await self.request('cycle 48 4'))
+        self.assertIn('username_echo=False', str(logs.output))
+        self.assertNotIn('secret', str(logs.output))
         self.assertEqual(self.connections, 2)
         self.assertFalse(self.commands)
 
