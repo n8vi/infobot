@@ -19,6 +19,7 @@ from core import (
     describe_clock_offset, local_addresses, number, packet_metadata_from_raw,
     parse_command, validate_source,
 )
+from cyclades import Controller
 from command_worker import execute_bounded
 from delivery import SerializedCommands, Transmitter
 
@@ -113,7 +114,7 @@ def inspect_admission(payload, channel, now, policy='bare'):
     if not separator or not sender:return None,'missing sender prefix'
     if sender.casefold()==NAME:return None,'message from infobot itself'
     parsed=parse_command(message,policy)
-    if parsed is None:return None,'not a supported command'
+    if parsed is None or (parsed[0]=='status' and parsed[1]):return None,'not a supported command'
     return (clean(sender),parsed),None
 
 
@@ -122,6 +123,7 @@ class Runner:
         self.config=config
         Path(config.state).parent.mkdir(parents=True,exist_ok=True)
         self.state=State(config.state)
+        self.cyclades=Controller.load()
         self.engine=Engine(config)
         self.rx_logs=deque(maxlen=128)
         self.channel_names={}
@@ -306,7 +308,12 @@ class Runner:
                                     payload['_tx_unavailable']=True
                             if conversation[0]=='dm' and (cmd=='sat' or cmd in ('wx','adsb','ais') and not args):
                                 contacts=await self.current_dm_contacts(mc,conversation[1])
-                            text=await self.execute(engine,cmd,args,payload,contacts)
+                            if cmd in ('pm_cycle','pm_status'):
+                                # The per-DM worker serializes all operations for the single authorized key.
+                                text=await self.cyclades.run(conversation,cmd[3:],args,payload.get('sender_timestamp'))
+                                if text is None: continue
+                            else:
+                                text=await self.execute(engine,cmd,args,payload,contacts)
                         except ContactRefreshError as error:
                             self.last_command_error=str(error)
                             logging.warning('DM route refresh failed for %s: %s',conversation[1],error)
@@ -386,6 +393,14 @@ class Runner:
             matches=sum(isinstance(k,str) and bool(re.fullmatch(r'[0-9a-fA-F]{64}',k)) and k.lower().startswith(prefix.lower()) for k in contacts)
             return reject('sender is unknown in local contacts' if not matches else f'sender prefix is ambiguous ({matches} matching contacts)')
         parsed=parse_command(text)
+        words=text.strip().split()
+        if words and words[0].lower()=='cycle':
+            parsed=('cycle',words[1:])
+        if parsed and (parsed[0]=='cycle' or (parsed[0]=='status' and parsed[1])):
+            controller=getattr(self,'cyclades',None)
+            if not controller or key!=controller.key:
+                return reject('not a supported command')
+            parsed=('pm_'+parsed[0],parsed[1])
         if parsed is None: return reject('not a supported command')
         return (key,parsed),None
 

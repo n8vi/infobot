@@ -1,0 +1,9 @@
+[cyclades]
+host = 10.0.0.48
+port = 23
+username = root
+password = REPLACE_WITH_YOUR_PASSWORD
+timeout = 15
+
+[authorization]
+companion_public_key = 7d5d1c1ffcd18432a814a3f4fa81e59eb2698f392a5a57767fcbbacde1e4bcab
