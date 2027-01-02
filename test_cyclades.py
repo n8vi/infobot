@@ -15,6 +15,7 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.names = {(47, 8): 'Starlink', (48, 4): 'GOES'}
         self.commands = []
+        self.connections = self.stalls = 0
         self.stall = self.reject = False
         self.drop = self.partial = False
         self.server = await asyncio.start_server(self.session, '127.0.0.1', 0)
@@ -29,6 +30,10 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
         try:
             writer.write(b'\xff\xfb\x01\xff\xfb\x03\xff\xfd\x18Louis login: ')
             if await reader.readline() != b'\xff\xfd\x01\xff\xfd\x03\xff\xfc\x18root\r\n':
+                return
+            self.connections += 1
+            if self.connections <= self.stalls:
+                await reader.read()
                 return
             writer.write(b'Password: ')
             if await reader.readline() != b'secret\r\n':
@@ -82,11 +87,28 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('No cycle', await self.request('cycle goes'))
         self.assertFalse(any('cycle' in cmd for cmd in self.commands))
 
+    async def test_password_prompt_reconnect(self):
+        from dataclasses import replace
+        self.pm = replace(self.pm, timeout=0.3)
+        self.stalls = 1
+        self.assertIn('turned on', await self.request('cycle 48 4'))
+        self.assertEqual(self.connections, 2)
+        self.assertEqual(self.commands, ['pmCommand 48 cycle 4'])
+
+    async def test_password_prompt_retry_limit(self):
+        from dataclasses import replace
+        self.pm = replace(self.pm, timeout=0.2)
+        self.stalls = 3
+        self.assertIn('timeout at password prompt', await self.request('cycle 48 4'))
+        self.assertEqual(self.connections, 2)
+        self.assertFalse(self.commands)
+
     async def test_shell_timeout(self):
         from dataclasses import replace
         self.pm = replace(self.pm, timeout=0.2)
         self.stall = True
         self.assertIn('timeout at shell prompt', await self.request('status 47'))
+        self.assertEqual(self.connections, 1)
         self.assertFalse(self.commands)
 
     async def test_login_rejected(self):

@@ -11,6 +11,7 @@ import time
 PORTS = (47, 48)
 OUTLETS = set(range(1, 11))
 ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
+PASSWORD = re.compile(rb'(?i)password: *\Z')
 PROMPT = re.compile(rb'(?m)^[ \t]*\[root@[^\r\n\]]+\]# *\Z')
 USAGE = 'Use status 47, status 48 4, status <name>, cycle 47 8 or cycle <name>.'
 
@@ -70,19 +71,34 @@ class Controller:
         writer = None
         stage = "TCP connection"
         try:
-            async with asyncio.timeout(self.timeout):
-                reader, writer = await asyncio.open_connection(self.host, self.port)
-
+            async with asyncio.timeout(40) as deadline:
                 async def exchange(line, prompt=PROMPT):
                     if line is not None:
                         writer.write(line.encode('ascii') + b'\r\n')
                         await writer.drain()
                     return await read_prompt(reader, writer, prompt)
 
-                stage = "login prompt"
-                await exchange(None, re.compile(rb'login: *\Z'))
-                stage = "password prompt"
-                await exchange(self.username, re.compile(rb'Password: *\Z'))
+                # A stalled password prompt can be retried safely only before
+                # sending the password or any PM10 command. Bound both attempts.
+                loop = asyncio.get_running_loop()
+                started = loop.time()
+                for attempt in range(2):
+                    end = min(started + 40, loop.time() + self.timeout)
+                    try:
+                        async with asyncio.timeout_at(end):
+                            stage = "TCP connection"
+                            reader, writer = await asyncio.open_connection(self.host, self.port)
+                            stage = "login prompt"
+                            await exchange(None, re.compile(rb'(?i)login: *\Z'))
+                            stage = "password prompt"
+                            await exchange(self.username, PASSWORD)
+                        deadline.reschedule(end)
+                        break
+                    except TimeoutError:
+                        if attempt or stage != "password prompt":
+                            raise
+                        writer.close()
+                        logging.warning('TS2000 password prompt stalled. Reconnecting once before authentication')
                 stage = "shell prompt after password"
                 await exchange(self.password)
                 if not numeric or action == 'status':

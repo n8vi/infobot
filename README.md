@@ -409,3 +409,6 @@ The normal DM cooldown, duplicate filtering and pagination apply. Cycles
 require a sender timestamp no more than 60 seconds old or 10 seconds ahead,
 including time in the queue. If delivery fails or the outcome is uncertain,
 check status before sending another cycle. Reply retries never rerun a command.
+If the password prompt times out, the bot reconnects once before sending the
+password. Each session uses the configured timeout, with a 40-second total cap.
+The bot never retries after sending the password.
