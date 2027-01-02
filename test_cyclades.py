@@ -15,6 +15,7 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.names = {(47, 8): 'Starlink', (48, 4): 'GOES'}
         self.commands = []
+        self.stall = self.reject = False
         self.drop = self.partial = False
         self.server = await asyncio.start_server(self.session, '127.0.0.1', 0)
         self.pm = Controller('127.0.0.1', self.server.sockets[0].getsockname()[1],
@@ -26,13 +27,19 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
 
     async def session(self, reader, writer):
         try:
-            writer.write(b'\xff\xfd\x18Louis login: ')
-            if await reader.readline() != b'\xff\xfc\x18root\r\n':
+            writer.write(b'\xff\xfb\x01\xff\xfb\x03\xff\xfd\x18Louis login: ')
+            if await reader.readline() != b'\xff\xfd\x01\xff\xfd\x03\xff\xfc\x18root\r\n':
                 return
             writer.write(b'Password: ')
             if await reader.readline() != b'secret\r\n':
                 return
-            prompt = b'\r\n[root@Louis /root]# '
+            if self.stall:
+                await reader.read()
+                return
+            if self.reject:
+                writer.write(b'secret\r\nLogin incorrect\r\nLouis login: ')
+                return
+            prompt = b'\r\x00\x1b[0m[root@Louis /root]# '
             writer.write(prompt)
             while line := await reader.readline():
                 cmd = line.decode().strip()
@@ -75,7 +82,23 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn('No cycle', await self.request('cycle goes'))
         self.assertFalse(any('cycle' in cmd for cmd in self.commands))
 
+    async def test_shell_timeout(self):
+        from dataclasses import replace
+        self.pm = replace(self.pm, timeout=0.2)
+        self.stall = True
+        self.assertIn('timeout at shell prompt', await self.request('status 47'))
+        self.assertFalse(self.commands)
+
+    async def test_login_rejected(self):
+        self.reject = True
+        with self.assertLogs(level='WARNING') as logs:
+            text = await self.request('cycle 48 4')
+        self.assertIn('PermissionError at shell prompt', text)
+        self.assertNotIn('secret', text + str(logs.output))
+        self.assertFalse(self.commands)
+
     async def test_no_retry(self):
+        self.stall = self.reject = False
         self.drop = True
         self.assertIn('unknown', await self.request('cycle 48 4'))
         self.assertEqual(self.commands, ['pmCommand 48 cycle 4'])

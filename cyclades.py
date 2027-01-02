@@ -10,7 +10,8 @@ import time
 
 PORTS = (47, 48)
 OUTLETS = set(range(1, 11))
-PROMPT = re.compile(rb'(?m)^\[root@[^\r\n\]]+\]# *\Z')
+ANSI = re.compile(rb'\x1b\[[0-?]*[ -/]*[@-~]')
+PROMPT = re.compile(rb'(?m)^[ \t]*\[root@[^\r\n\]]+\]# *\Z')
 USAGE = 'Use status 47, status 48 4, status <name>, cycle 47 8 or cycle <name>.'
 
 
@@ -67,6 +68,7 @@ class Controller:
             return expired
         submitted = False
         writer = None
+        stage = "TCP connection"
         try:
             async with asyncio.timeout(self.timeout):
                 reader, writer = await asyncio.open_connection(self.host, self.port)
@@ -77,13 +79,18 @@ class Controller:
                         await writer.drain()
                     return await read_prompt(reader, writer, prompt)
 
+                stage = "login prompt"
                 await exchange(None, re.compile(rb'login: *\Z'))
+                stage = "password prompt"
                 await exchange(self.username, re.compile(rb'Password: *\Z'))
+                stage = "shell prompt after password"
                 await exchange(self.password)
                 if not numeric or action == 'status':
                     rows = {}
                     for p in (port,) if numeric else PORTS:
+                        stage = f"port {p} status response"
                         result = await exchange(f'pmCommand {p} status all')
+                        stage = f"port {p} status parsing"
                         rows[p] = parse_table(result)
                     if not numeric:
                         matches = [(p, n) for p, table in rows.items() for n, (name, _) in table.items()
@@ -98,23 +105,26 @@ class Controller:
                 if stale():
                     return expired
                 command = f'pmCommand {port} cycle {outlet}'
+                stage = "cycle response"
                 submitted = True
                 result = await exchange(command)
                 lines = [s.strip() for s in result.splitlines() if s.strip() and s.strip() != command]
                 if lines:
                     return '\n'.join(lines).replace(self.password, '[redacted]')
-        except (OSError, asyncio.IncompleteReadError, ValueError):
-            pass
+        except (OSError, asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError) as exc:
+            # Only static stages and error types are safe to log. A server can echo credentials.
+            reason = 'timeout' if isinstance(exc, TimeoutError) else type(exc).__name__
+            logging.warning('TS2000 %s at %s', reason, stage)
+            if not submitted:
+                return f'TS2000 {reason} at {stage}. No cycle sent.'
         finally:
             if writer is not None:
                 writer.close()
-        if submitted:
-            return 'Cycle outcome unknown. Check status before retrying.'
-        return 'TS2000 login, connection or status failed. No cycle sent.'
+        return 'Cycle outcome unknown. Check status before retrying.'
 
 
 async def read_prompt(reader, writer, prompt):
-    """Minimal Telnet client. Decline options and discard subnegotiation."""
+    """Accept server echo and suppress-go-ahead. Decline other options."""
     data = bytearray()
     while len(data) < 16384:
         byte = await reader.readexactly(1)
@@ -123,15 +133,22 @@ async def read_prompt(reader, writer, prompt):
             if op in (251, 252, 253, 254):
                 option = await reader.readexactly(1)
                 if op in (251, 253):
-                    writer.write(bytes([255, 254 if op == 251 else 252]) + option)
+                    reply = 252  # WONT
+                    if op == 251:  # WILL
+                        reply = 253 if option[0] in (1, 3) else 254
+                    writer.write(bytes([255, reply]) + option)
             elif op == 250:
                 await reader.readuntil(b'\xff\xf0')
             continue
         data.extend(byte)
         if byte in (b':', b'#'):
-            match = prompt.search(data)
+            # Terminal emulators hide CSI sequences and render Telnet CR NUL as CR.
+            visible = ANSI.sub(b'', data).replace(b'\r\x00', b'\n').replace(b'\r', b'\n')
+            if prompt is PROMPT and visible.endswith((b'login:', b'Password:')):
+                raise PermissionError('login prompt repeated')
+            match = prompt.search(visible)
             if match:
-                return data[:match.start()].decode('ascii')
+                return visible[:match.start()].decode('ascii')
     raise ValueError('oversized response')
 
 
