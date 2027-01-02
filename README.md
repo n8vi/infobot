@@ -188,6 +188,18 @@ The estimate includes transit delay. Use `clock` to check it on demand.
 Duplicate fingerprints persist 24 hours in the state volume. Cooldowns,
 pagination and clock warning throttles are in memory.
 
+## DM path reports
+
+Send `path` without arguments to see RX and TX separately. RX shows direct
+routing or the flood hop count. For encrypted floods, Infobot looks for a
+single unused text packet in the preceding 10 seconds with matching destination
+and sender bytes, hop count, hash width and SNR (when supplied). This is a
+best-effort match because the decoded DM normally lacks a packet ID. Missing
+or ambiguous captures leave the hop count visible without guessed hashes.
+TX shows the companion's freshly queried route to the sender, which can differ
+from RX. A failed lookup leaves RX intact. INFO logs show the match result and
+route lookup. Channel reports and explicit `path <hex>` decoding are unchanged.
+
 ## Locations and freshness
 
 For location-dependent commands, captured flood paths resolve hop 1 against
