@@ -11,6 +11,7 @@ services:
       MESH_PORT: ${MESH_PORT:-5051}
       GOES_URL: ${GOES_URL:-http://10.0.0.10:8097}
       AIS_URL: ${AIS_URL:-http://10.0.0.10:8100/api/ships_full.json}
+      HERPSTAT_URL: ${HERPSTAT_URL:-http://10.0.0.56/RAWSTATUS}
       ADSB_URL: ${ADSB_URL:-http://hinton/tar1090/data/aircraft.json}
       AIRCRAFT_MAX_AGE: ${AIRCRAFT_MAX_AGE:-60}
       SHIP_MAX_AGE: ${SHIP_MAX_AGE:-1800}
