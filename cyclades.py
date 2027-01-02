@@ -103,6 +103,9 @@ class Controller:
                             raise
                         writer.close()
                         logging.warning('TS2000 password prompt stalled. Reconnecting once before authentication')
+                # Legacy login may flush input as it disables terminal echo.
+                stage = "password settling delay"
+                await asyncio.sleep(min(0.5, self.timeout / 5))
                 stage = "shell prompt after password"
                 await exchange(self.password)
                 if not numeric or action == 'status':
@@ -154,6 +157,9 @@ async def read_prompt(reader, writer, prompt):
                 # Only report protocol observations, never terminal contents.
                 logging.warning('TS2000 waiting for password prompt: bytes=%d username_echo=%s login_repeated=%s',
                                 len(data), b'root' in data, b'login:' in data.lower())
+            elif prompt is PROMPT:
+                logging.warning('TS2000 waiting for shell: nonblank_output=%s hash_seen=%s',
+                                bool(data.strip()), b'#' in data)
             raise
         if byte == b'\xff':
             op = (await reader.readexactly(1))[0]
@@ -171,7 +177,7 @@ async def read_prompt(reader, writer, prompt):
         if byte in (b':', b'#'):
             # Terminal emulators hide CSI sequences and render Telnet CR NUL as CR.
             visible = ANSI.sub(b'', data).replace(b'\r\x00', b'\n').replace(b'\r', b'\n')
-            if prompt is PROMPT and visible.endswith((b'login:', b'Password:')):
+            if prompt is PROMPT and visible.lower().endswith((b'login:', b'password:')):
                 raise PermissionError('login prompt repeated')
             match = prompt.search(visible)
             if match:

@@ -16,7 +16,7 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
         self.names = {(47, 8): 'Starlink', (48, 4): 'GOES'}
         self.commands = []
         self.connections = self.stalls = 0
-        self.flush_early = False
+        self.flush_early = self.flush_password = False
         self.stall = self.reject = False
         self.drop = self.partial = False
         self.server = await asyncio.start_server(self.session, '127.0.0.1', 0)
@@ -45,6 +45,14 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
                 await reader.read()
                 return
             writer.write(b'Password: ')
+            if self.flush_password:
+                try:
+                    await asyncio.wait_for(reader.readline(), timeout=0.2)
+                except TimeoutError:
+                    pass
+                else:
+                    await reader.read()
+                    return
             if await reader.readline() != b'secret\r\n':
                 return
             if self.stall:
@@ -120,11 +128,19 @@ class PowerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.connections, 2)
         self.assertFalse(self.commands)
 
+    async def test_password_input_flush(self):
+        self.flush_password = True
+        self.assertIn('GOES ON', await self.request('status 48'))
+        self.assertEqual(self.commands, ['pmCommand 48 status all'])
+
     async def test_shell_timeout(self):
         from dataclasses import replace
         self.pm = replace(self.pm, timeout=0.2)
         self.stall = True
-        self.assertIn('timeout at shell prompt', await self.request('status 47'))
+        with self.assertLogs(level='WARNING') as logs:
+            self.assertIn('timeout at shell prompt', await self.request('status 47'))
+        self.assertIn('nonblank_output=False hash_seen=False', str(logs.output))
+        self.assertNotIn('secret', str(logs.output))
         self.assertEqual(self.connections, 1)
         self.assertFalse(self.commands)
 
