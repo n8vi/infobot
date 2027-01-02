@@ -14,6 +14,7 @@ from pathlib import Path
 import signal
 import time
 
+import herpstat
 from core import (
     VERSION, Config, Engine, State, _region_label, clean, clock_offset,
     describe_clock_offset, local_addresses, number, packet_metadata_from_raw,
@@ -582,11 +583,12 @@ def main():
                                      'adv_lat':43.96476,'adv_lon':-83.10631}}
     if args.check_sources:
         engine=Engine(config);failures=0
-        for label,cmd,url in [('GOES','wx',config.goes+'/v1/weather'),('ADSB','adsb',config.adsb),('AIS','ais',config.ais)]:
+        for label,cmd,url in [('GOES','wx',config.goes+'/v1/weather'),('ADSB','adsb',config.adsb),('AIS','ais',config.ais),
+                              ('Herpstat','herpstat',config.herpstat_url)]:
             try:
                 data=engine.sources.get(label,url,ttl=0)
                 validate_source(label,data,config,time.time())
-                summary=engine.execute(cmd,[],preview_payload,preview_contacts,now=time.time())
+                summary=herpstat.render(data) if cmd=='herpstat' else engine.execute(cmd,[],preview_payload,preview_contacts,now=time.time())
                 print(f'{label} {url}\n  '+summary[:500])
             except Exception as error:
                 print(f'{label} FAILED: {url}: {error}');failures+=1

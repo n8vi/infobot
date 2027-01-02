@@ -166,10 +166,17 @@ A companion send error triggers reconnect rather than blind retries.
 | `get <HTTP(S) URL>` | Public fetched text, only if it fits one packet |
 | `scan [today\|day YYYY-MM-DD\|search words]` | Latest radio events or a date/keyword lookup on scan.tarratt.net |
 | `scan event ID`, `scan transcript ID` | Event summary or transcript excerpts, with a link to the event |
+| `herpstat`, `herp`, `fable` | Enabled outputs with device nicknames, current/target °F, power or lighting state and errors |
+| `herp 1` through `herp 6`, `herp status` | Output details including disabled channels, or controller health. All aliases work with either form. |
 | `status` | Uptime, GOES index health and conversation's source-request status |
 | `clock` | Current Eastern and UTC time and your apparent clock offset |
 | `more` | Next saved reply batch; on failed DM delivery resumes the failed packet |
 | `repeat N` / `r N` | Resend packet N of the **latest batch**, without advancing `more` |
+
+Herpstat reads `HERPSTAT_URL` (default `http://10.0.0.56/RAWSTATUS`) on demand in
+channels and DMs. Configure the controller for Fahrenheit. Output nicknames and
+errors are public. The bot does no polling, sends no alerts and cannot change
+settings. `--check-sources` also checks the controller response.
 
 Scan lists default to five events. Append `limit=N` for up to ten, or use
 `scan search structure fire day=2026-12-03 limit=3` to search one day.
